@@ -1,0 +1,894 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#FBF8F4" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-title" content="The House" />
+<title>The House</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Karla:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  html, body { margin:0; padding:0; background:#FBF8F4; -webkit-text-size-adjust:100%; }
+  #root { min-height:100vh; }
+  .boot { font-family: Karla, system-ui, sans-serif; color:#8A8177; padding:40px 20px; font-size:15px; }
+</style>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone@7/babel.min.js"></script>
+</head>
+<body>
+<div id="root"><div class="boot">Loading the house…</div></div>
+<script type="text/babel">
+const { useState, useEffect, useCallback } = React;
+
+
+/* ============================================================
+   HOUSE MANAGER — Phase 1
+   Storage: Supabase REST
+   ============================================================ */
+
+const SUPABASE_URL = "https://nbxqhjixtsqawfwkxzwa.supabase.co";
+const SUPABASE_KEY = "sb_publishable_XRfwb7Cmr_uIVg4yJ7RMuQ_UuieFtKa";
+
+const api = async (path, options = {}) => {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+    ...options,
+    headers: {
+      apikey: SUPABASE_KEY,
+      Authorization: `Bearer ${SUPABASE_KEY}`,
+      "Content-Type": "application/json",
+      Prefer: "return=representation",
+      ...(options.headers || {}),
+    },
+  });
+  if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
+  const txt = await res.text();
+  return txt ? JSON.parse(txt) : null;
+};
+
+/* ---------- palette ---------- */
+const C = {
+  paper: "#FBF8F4",
+  card: "#FFFFFF",
+  ink: "#4A443E",
+  soft: "#8A8177",
+  line: "#EDE6DC",
+  sage: "#CBDCC6",
+  sageDeep: "#5E7A56",
+  blush: "#F4D6D3",
+  blushDeep: "#A5635E",
+  butter: "#F8E9BE",
+  butterDeep: "#8C7434",
+  sky: "#CCDEEA",
+  skyDeep: "#4E7089",
+  lilac: "#DED4EA",
+  lilacDeep: "#6B5A87",
+};
+
+/* ---------- date helpers ---------- */
+const iso = (d) => {
+  const x = new Date(d);
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+};
+const addDays = (d, n) => {
+  const x = new Date(d);
+  x.setDate(x.getDate() + n);
+  return x;
+};
+const mondayOf = (d) => {
+  const x = new Date(d);
+  const day = (x.getDay() + 6) % 7;
+  return addDays(x, -day);
+};
+const fmtDay = (d) => d.toLocaleDateString(undefined, { weekday: "long" });
+const fmtShort = (d) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+
+/* ---------- husband's rotation ---------- */
+const ANCHOR = new Date(2026, 7, 31); // Aug 31 2026 = cycle day 1
+const PATTERN = [true, true, false, false, true, true, true, false, false, true, true, false, false, false];
+const onShift = (d) => {
+  const diff = Math.round((new Date(iso(d)) - new Date(iso(ANCHOR))) / 86400000);
+  return PATTERN[((diff % 14) + 14) % 14];
+};
+
+/* ---------- Tre / Deion ---------- */
+const DEION_BIRTH = new Date(2025, 5, 18);
+const deionMonths = (d) => {
+  let m = (d.getFullYear() - DEION_BIRTH.getFullYear()) * 12 + (d.getMonth() - DEION_BIRTH.getMonth());
+  if (d.getDate() < 18) m -= 1;
+  return m;
+};
+const SCHOOL_DEFAULT = { start: "8:18", end: "2:55" };
+
+/* ---------- activities ---------- */
+const ACTIVITIES = {
+  Tre: [
+    "Build a fort with couch cushions and read inside it",
+    "Bake something together — let him measure",
+    "Nature scavenger hunt in the yard",
+    "Teach him a card game",
+    "Let him 'write' a story, you scribe it",
+    "Wash the car together",
+    "Obstacle course in the hallway",
+    "Paint rocks for the garden",
+    "Library trip, he picks everything",
+    "Cook breakfast-for-dinner, he's the chef",
+    "Sidewalk chalk mural",
+    "Build a paper airplane fleet and race them",
+  ],
+  Deion: [
+    "Sensory bin with dry rice and cups",
+    "Stack and knock down soft blocks",
+    "Water play in the sink with a towel down",
+    "Read the same board book three times",
+    "Crawl tunnel out of a laundry basket",
+    "Dance to one song, full volume",
+    "Peekaboo behind a blanket",
+    "Let him bang pots with a wooden spoon",
+    "Push a laundry basket like a cart",
+    "Texture walk — grass, tile, carpet, blanket",
+  ],
+  Both: [
+    "Living room picnic on a blanket",
+    "Bath time with extra toys, both in",
+    "Stroller walk — Tre scooters alongside",
+    "Music time: Tre picks songs, Deion shakes a rattle",
+    "Big paper on the floor, everyone colors",
+    "Park trip — swings for Deion, playground for Tre",
+    "Bubble machine in the yard",
+    "Tre 'reads' a picture book to Deion",
+    "Sort laundry by color as a game",
+    "Blanket fort movie afternoon",
+  ],
+  Couple: [
+    "Cook a real meal together after bedtime",
+    "Backyard fire and no phones",
+    "Watch something you both actually picked",
+    "Early breakfast out before the day starts",
+    "Drive with no destination",
+    "Play a two-player game",
+    "Dessert run, just the two of you",
+    "Sit outside and talk for an hour",
+  ],
+  You: [
+    "A bath with the door locked",
+    "Read ten pages of something that isn't useful",
+    "Walk alone, no stroller",
+    "Work on the journal series uninterrupted",
+    "Stretch for fifteen minutes",
+    "Call a friend, not a family member",
+    "Coffee somewhere that isn't your kitchen",
+    "Write down three things going well",
+    "Lift — you have the gear, use it",
+    "Sit and do nothing on purpose",
+  ],
+};
+
+/* ============================================================ */
+
+function HouseManager() {
+  const [tab, setTab] = useState("week");
+  const [anchorDate, setAnchorDate] = useState(mondayOf(new Date()));
+  const [status, setStatus] = useState("loading");
+  const [err, setErr] = useState("");
+
+  const [meals, setMeals] = useState([]);
+  const [grocery, setGrocery] = useState([]);
+  const [tasks, setTasks] = useState([]);
+  const [events, setEvents] = useState([]);
+  const [exceptions, setExceptions] = useState([]);
+  const [notes, setNotes] = useState([]);
+  const [capture, setCapture] = useState([]);
+
+  const loadAll = useCallback(async () => {
+    setStatus("loading");
+    try {
+      const [m, g, t, e, x, n, c] = await Promise.all([
+        api("meals?select=*"),
+        api("grocery_items?select=*"),
+        api("house_tasks?select=*"),
+        api("kid_events?select=*"),
+        api("schedule_exceptions?select=*"),
+        api("day_notes?select=*"),
+        api("capture_items?select=*&order=created_at.desc"),
+      ]);
+      setMeals(m || []); setGrocery(g || []); setTasks(t || []);
+      setEvents(e || []); setExceptions(x || []); setNotes(n || []); setCapture(c || []);
+      setStatus("ready");
+    } catch (ex) {
+      setErr(String(ex.message || ex));
+      setStatus("error");
+    }
+  }, []);
+
+  useEffect(() => { loadAll(); }, [loadAll]);
+
+  useEffect(() => {
+    const l = document.createElement("link");
+    l.rel = "stylesheet";
+    l.href = "https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,600&family=Karla:wght@400;500;600&display=swap";
+    document.head.appendChild(l);
+  }, []);
+
+  const days = Array.from({ length: 7 }, (_, i) => addDays(anchorDate, i));
+
+  /* ---------- mutations ---------- */
+  const saveMeal = async (date, slot, text) => {
+    const found = meals.find((m) => m.date === date && m.slot === slot);
+    if (found) {
+      setMeals((p) => p.map((m) => (m.id === found.id ? { ...m, text } : m)));
+      await api(`meals?id=eq.${found.id}`, { method: "PATCH", body: JSON.stringify({ text }) });
+    } else if (text.trim()) {
+      const [row] = await api("meals", { method: "POST", body: JSON.stringify({ date, slot, text }) });
+      setMeals((p) => [...p, row]);
+    }
+  };
+
+  const saveNote = async (date, note) => {
+    const found = notes.find((n) => n.date === date);
+    if (found) {
+      setNotes((p) => p.map((n) => (n.id === found.id ? { ...n, note } : n)));
+      await api(`day_notes?id=eq.${found.id}`, { method: "PATCH", body: JSON.stringify({ note }) });
+    } else if (note.trim()) {
+      const [row] = await api("day_notes", { method: "POST", body: JSON.stringify({ date, note }) });
+      setNotes((p) => [...p, row]);
+    }
+  };
+
+  const addRow = async (table, obj, setter) => {
+    const [row] = await api(table, { method: "POST", body: JSON.stringify(obj) });
+    setter((p) => [...p, row]);
+    return row;
+  };
+  const delRow = async (table, id, setter) => {
+    setter((p) => p.filter((r) => r.id !== id));
+    await api(`${table}?id=eq.${id}`, { method: "DELETE" });
+  };
+  const patchRow = async (table, id, patch, setter) => {
+    setter((p) => p.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+    await api(`${table}?id=eq.${id}`, { method: "PATCH", body: JSON.stringify(patch) });
+  };
+
+  const exportAll = () => {
+    const blob = new Blob(
+      [JSON.stringify({ exported: new Date().toISOString(), meals, grocery, tasks, events, exceptions, notes, capture }, null, 2)],
+      { type: "application/json" }
+    );
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `house-manager-${iso(new Date())}.json`;
+    a.click();
+  };
+
+  const TABS = [
+    ["week", "Week"],
+    ["meals", "Meals"],
+    ["grocery", "Grocery"],
+    ["tasks", "House"],
+    ["kids", "Kids"],
+    ["ideas", "Ideas"],
+    ["inbox", "Inbox"],
+    ["saturday", "Reset"],
+  ];
+
+  return (
+    <div style={{ background: C.paper, minHeight: "100vh", color: C.ink, fontFamily: "Karla, system-ui, sans-serif" }}>
+      <style>{`
+        * { box-sizing: border-box; }
+        input, textarea, select, button { font-family: inherit; color: inherit; }
+        input, textarea, select {
+          background: transparent; border: 1px solid ${C.line}; border-radius: 8px;
+          padding: 7px 9px; font-size: 14px; width: 100%;
+        }
+        input:focus, textarea:focus, select:focus { outline: 2px solid ${C.skyDeep}; outline-offset: 1px; }
+        button { cursor: pointer; border: none; background: none; }
+        .chip { border-radius: 999px; padding: 3px 10px; font-size: 11.5px; font-weight: 600; display: inline-block; }
+        .card { background: ${C.card}; border: 1px solid ${C.line}; border-radius: 14px; }
+        .hd { font-family: Fraunces, Georgia, serif; font-weight: 600; letter-spacing: -0.01em; }
+        .lnk { font-size: 13px; color: ${C.soft}; }
+        .lnk:hover { color: ${C.ink}; }
+      `}</style>
+
+      {/* header */}
+      <header style={{ padding: "22px 20px 0", maxWidth: 1180, margin: "0 auto" }}>
+        <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", flexWrap: "wrap", gap: 10 }}>
+          <h1 className="hd" style={{ fontSize: 30, margin: 0 }}>The House</h1>
+          <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
+            <span style={{ fontSize: 12.5, color: C.soft }}>
+              {status === "ready" ? "Saved" : status === "loading" ? "Loading…" : "Not connected"}
+            </span>
+            <button className="lnk" onClick={exportAll}>Export backup</button>
+          </div>
+        </div>
+
+        <nav style={{ display: "flex", gap: 4, marginTop: 16, flexWrap: "wrap", borderBottom: `1px solid ${C.line}` }}>
+          {TABS.map(([k, label]) => (
+            <button
+              key={k}
+              onClick={() => setTab(k)}
+              style={{
+                padding: "9px 14px", fontSize: 14, fontWeight: tab === k ? 600 : 500,
+                color: tab === k ? C.ink : C.soft,
+                borderBottom: tab === k ? `2px solid ${C.sageDeep}` : "2px solid transparent",
+                marginBottom: -1,
+              }}
+            >{label}</button>
+          ))}
+        </nav>
+      </header>
+
+      <main style={{ maxWidth: 1180, margin: "0 auto", padding: "20px 20px 70px" }}>
+        {status === "error" && (
+          <div className="card" style={{ padding: 18, borderColor: C.blush, background: "#FDF6F5", marginBottom: 18 }}>
+            <strong className="hd" style={{ fontSize: 16 }}>The database isn't set up yet</strong>
+            <p style={{ fontSize: 14, lineHeight: 1.6, color: C.soft, margin: "8px 0" }}>
+              Run the setup SQL in your Supabase project, then reload. Details: {err}
+            </p>
+            <button onClick={loadAll} style={{ ...btn, background: C.blush, color: C.blushDeep }}>Try again</button>
+          </div>
+        )}
+
+        {tab === "week" && (
+          <WeekView
+            days={days} anchorDate={anchorDate} setAnchorDate={setAnchorDate}
+            meals={meals} tasks={tasks} events={events} exceptions={exceptions} notes={notes}
+            saveNote={saveNote}
+            addEvent={(o) => addRow("kid_events", o, setEvents)}
+            delEvent={(id) => delRow("kid_events", id, setEvents)}
+            setException={async (date, type, end_time) => {
+              const f = exceptions.find((e) => e.date === date);
+              if (f) await patchRow("schedule_exceptions", f.id, { type, end_time }, setExceptions);
+              else await addRow("schedule_exceptions", { date, type, end_time }, setExceptions);
+            }}
+            clearException={async (date) => {
+              const f = exceptions.find((e) => e.date === date);
+              if (f) await delRow("schedule_exceptions", f.id, setExceptions);
+            }}
+          />
+        )}
+
+        {tab === "meals" && (
+          <MealsView days={days} anchorDate={anchorDate} setAnchorDate={setAnchorDate} meals={meals} saveMeal={saveMeal} />
+        )}
+
+        {tab === "grocery" && (
+          <GroceryView
+            items={grocery}
+            add={(o) => addRow("grocery_items", o, setGrocery)}
+            toggle={(id, checked) => patchRow("grocery_items", id, { checked }, setGrocery)}
+            remove={(id) => delRow("grocery_items", id, setGrocery)}
+          />
+        )}
+
+        {tab === "tasks" && (
+          <TasksView
+            tasks={tasks}
+            add={(o) => addRow("house_tasks", o, setTasks)}
+            done={(id) => patchRow("house_tasks", id, { last_done: iso(new Date()) }, setTasks)}
+            remove={(id) => delRow("house_tasks", id, setTasks)}
+          />
+        )}
+
+        {tab === "kids" && <KidsView events={events} exceptions={exceptions} />}
+        {tab === "ideas" && <IdeasView days={days} />}
+
+        {tab === "inbox" && (
+          <InboxView
+            items={capture}
+            add={async (text) => {
+              const [row] = await api("capture_items", { method: "POST", body: JSON.stringify({ text, created_at: new Date().toISOString(), done: false }) });
+              setCapture((p) => [row, ...p]);
+            }}
+            toggle={(id, done) => patchRow("capture_items", id, { done }, setCapture)}
+            remove={(id) => delRow("capture_items", id, setCapture)}
+          />
+        )}
+
+        {tab === "saturday" && <SaturdayView setTab={setTab} />}
+      </main>
+    </div>
+  );
+}
+
+const btn = { padding: "8px 14px", borderRadius: 9, fontSize: 13.5, fontWeight: 600, background: C.sage, color: C.sageDeep };
+
+/* ============================ WEEK ============================ */
+function WeekView({ days, anchorDate, setAnchorDate, meals, tasks, events, exceptions, notes, saveNote, addEvent, delEvent, setException, clearException }) {
+  const [open, setOpen] = useState(null);
+  const today = iso(new Date());
+  const dow = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+  return (
+    <>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16, flexWrap: "wrap", gap: 10 }}>
+        <h2 className="hd" style={{ fontSize: 21, margin: 0 }}>
+          {fmtShort(days[0])} – {fmtShort(days[6])}
+        </h2>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button style={navBtn} onClick={() => setAnchorDate(addDays(anchorDate, -7))}>← Previous</button>
+          <button style={navBtn} onClick={() => setAnchorDate(mondayOf(new Date()))}>This week</button>
+          <button style={navBtn} onClick={() => setAnchorDate(addDays(anchorDate, 7))}>Next →</button>
+        </div>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(155px, 1fr))", gap: 12 }}>
+        {days.map((d) => {
+          const k = iso(d);
+          const working = onShift(d);
+          const exc = exceptions.find((e) => e.date === k);
+          const weekday = d.getDay() >= 1 && d.getDay() <= 5;
+          const dayMeals = meals.filter((m) => m.date === k && m.text);
+          const dayEvents = events.filter((e) => e.date === k);
+          const dayTasks = tasks.filter((t) => t.day_of_week === dow[d.getDay()]);
+          const note = notes.find((n) => n.date === k)?.note || "";
+          const milestone = d.getDate() === 18;
+
+          return (
+            <div key={k} className="card" style={{ padding: 12, borderColor: k === today ? C.sageDeep : C.line, borderWidth: k === today ? 2 : 1 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline" }}>
+                <span className="hd" style={{ fontSize: 15 }}>{fmtDay(d).slice(0, 3)}</span>
+                <span style={{ fontSize: 12, color: C.soft }}>{d.getDate()}</span>
+              </div>
+
+              <div style={{ marginTop: 8 }}>
+                <span className="chip" style={{ background: working ? C.blush : C.sage, color: working ? C.blushDeep : C.sageDeep }}>
+                  {working ? "Solo · 7a–7p" : "Home"}
+                </span>
+              </div>
+
+              {weekday && (
+                <div style={{ marginTop: 7, fontSize: 12, color: C.soft }}>
+                  {exc?.type === "off" ? "No school"
+                    : exc?.type === "half" ? `School 8:18–${exc.end_time || "12:00"}`
+                    : `School ${SCHOOL_DEFAULT.start}–${SCHOOL_DEFAULT.end}`}
+                </div>
+              )}
+
+              {milestone && (
+                <div style={{ marginTop: 7 }}>
+                  <span className="chip" style={{ background: C.lilac, color: C.lilacDeep }}>Deion is {deionMonths(d)} months</span>
+                </div>
+              )}
+
+              {dayMeals.length > 0 && (
+                <ul style={listStyle}>
+                  {dayMeals.map((m) => (
+                    <li key={m.id} style={{ fontSize: 12.5, color: C.ink, marginTop: 4 }}>
+                      <span style={{ color: C.butterDeep, fontWeight: 600 }}>{m.slot.slice(0, 1).toUpperCase()}</span>{" "}{m.text}
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {dayEvents.map((e) => (
+                <div key={e.id} style={{ fontSize: 12.5, marginTop: 6, color: C.skyDeep }}>
+                  {e.time ? `${e.time} · ` : ""}{e.title}
+                </div>
+              ))}
+
+              {dayTasks.map((t) => (
+                <div key={t.id} style={{ fontSize: 12.5, marginTop: 6, color: C.sageDeep }}>{t.name}</div>
+              ))}
+
+              {note && <div style={{ fontSize: 12.5, marginTop: 7, color: C.soft, fontStyle: "italic" }}>{note}</div>}
+
+              <button className="lnk" style={{ marginTop: 10, fontSize: 12.5 }} onClick={() => setOpen(k)}>Add to this day</button>
+            </div>
+          );
+        })}
+      </div>
+
+      {open && (
+        <DayEditor
+          dateKey={open} onClose={() => setOpen(null)}
+          note={notes.find((n) => n.date === open)?.note || ""}
+          events={events.filter((e) => e.date === open)}
+          exception={exceptions.find((e) => e.date === open)}
+          saveNote={saveNote} addEvent={addEvent} delEvent={delEvent}
+          setException={setException} clearException={clearException}
+        />
+      )}
+    </>
+  );
+}
+
+const navBtn = { padding: "6px 12px", borderRadius: 8, fontSize: 13, background: "#fff", border: `1px solid ${C.line}`, color: C.ink };
+const listStyle = { listStyle: "none", padding: 0, margin: "8px 0 0" };
+
+function DayEditor({ dateKey, onClose, note, events, exception, saveNote, addEvent, delEvent, setException, clearException }) {
+  const d = new Date(dateKey + "T12:00:00");
+  const [n, setN] = useState(note);
+  const [title, setTitle] = useState("");
+  const [time, setTime] = useState("");
+  const [who, setWho] = useState("Tre");
+  const [halfEnd, setHalfEnd] = useState(exception?.end_time || "12:00");
+
+  return (
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(74,68,62,.34)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16, zIndex: 50 }}>
+      <div onClick={(e) => e.stopPropagation()} className="card" style={{ padding: 20, width: "100%", maxWidth: 430, maxHeight: "88vh", overflowY: "auto" }}>
+        <h3 className="hd" style={{ margin: 0, fontSize: 19 }}>{fmtDay(d)}, {fmtShort(d)}</h3>
+
+        <Section label="School">
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <button style={pill(!exception)} onClick={() => clearException(dateKey)}>Normal</button>
+            <button style={pill(exception?.type === "half")} onClick={() => setException(dateKey, "half", halfEnd)}>Half day</button>
+            <button style={pill(exception?.type === "off")} onClick={() => setException(dateKey, "off", null)}>No school</button>
+          </div>
+          {exception?.type === "half" && (
+            <div style={{ marginTop: 8, display: "flex", gap: 8, alignItems: "center" }}>
+              <span style={{ fontSize: 13, color: C.soft, whiteSpace: "nowrap" }}>Ends at</span>
+              <input value={halfEnd} onChange={(e) => setHalfEnd(e.target.value)} onBlur={() => setException(dateKey, "half", halfEnd)} placeholder="12:00" />
+            </div>
+          )}
+        </Section>
+
+        <Section label="On this day">
+          {events.map((e) => (
+            <div key={e.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 0", borderBottom: `1px solid ${C.line}` }}>
+              <span style={{ fontSize: 13.5 }}>{e.time ? `${e.time} · ` : ""}{e.title} <span style={{ color: C.soft }}>({e.kid})</span></span>
+              <button className="lnk" onClick={() => delEvent(e.id)}>Remove</button>
+            </div>
+          ))}
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 84px", gap: 6, marginTop: 8 }}>
+            <input placeholder="Appointment, practice, anything" value={title} onChange={(e) => setTitle(e.target.value)} />
+            <input placeholder="Time" value={time} onChange={(e) => setTime(e.target.value)} />
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 84px", gap: 6, marginTop: 6 }}>
+            <select value={who} onChange={(e) => setWho(e.target.value)}>
+              <option>Tre</option><option>Deion</option><option>Family</option><option>Me</option><option>Husband</option>
+            </select>
+            <button
+              style={btn}
+              onClick={() => { if (title.trim()) { addEvent({ date: dateKey, title, time, kid: who }); setTitle(""); setTime(""); } }}
+            >Add</button>
+          </div>
+        </Section>
+
+        <Section label="Note">
+          <textarea rows={2} value={n} onChange={(e) => setN(e.target.value)} onBlur={() => saveNote(dateKey, n)} placeholder="Show and tell, trash night, anything" />
+        </Section>
+
+        <button onClick={onClose} style={{ ...btn, width: "100%", marginTop: 14 }}>Done</button>
+      </div>
+    </div>
+  );
+}
+
+const Section = ({ label, children }) => (
+  <div style={{ marginTop: 18 }}>
+    <div style={{ fontSize: 13, fontWeight: 600, color: C.soft, marginBottom: 7 }}>{label}</div>
+    {children}
+  </div>
+);
+const pill = (active) => ({
+  padding: "6px 12px", borderRadius: 999, fontSize: 13,
+  background: active ? C.sky : "#fff", color: active ? C.skyDeep : C.soft,
+  border: `1px solid ${active ? C.sky : C.line}`, fontWeight: active ? 600 : 500,
+});
+
+/* ============================ MEALS ============================ */
+const SLOTS = ["breakfast", "lunch", "dinner", "snacks"];
+function MealsView({ days, anchorDate, setAnchorDate, meals, saveMeal }) {
+  return (
+    <>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, flexWrap: "wrap", gap: 10 }}>
+        <h2 className="hd" style={{ fontSize: 21, margin: 0 }}>Meals</h2>
+        <div style={{ display: "flex", gap: 8 }}>
+          <button style={navBtn} onClick={() => setAnchorDate(addDays(anchorDate, -7))}>← Previous</button>
+          <button style={navBtn} onClick={() => setAnchorDate(mondayOf(new Date()))}>This week</button>
+          <button style={navBtn} onClick={() => setAnchorDate(addDays(anchorDate, 7))}>Next →</button>
+        </div>
+      </div>
+      <p style={{ fontSize: 13.5, color: C.soft, marginTop: 0, marginBottom: 16 }}>
+        Every field is yours. Nothing fills itself in.
+      </p>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12 }}>
+        {days.map((d) => {
+          const k = iso(d);
+          return (
+            <div key={k} className="card" style={{ padding: 13 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 4 }}>
+                <span className="hd" style={{ fontSize: 15 }}>{fmtDay(d).slice(0, 3)}</span>
+                <span className="chip" style={{ background: onShift(d) ? C.blush : C.sage, color: onShift(d) ? C.blushDeep : C.sageDeep }}>
+                  {onShift(d) ? "Solo" : "Home"}
+                </span>
+              </div>
+              {SLOTS.map((s) => (
+                <div key={s} style={{ marginTop: 9 }}>
+                  <div style={{ fontSize: 11.5, color: C.soft, marginBottom: 3, textTransform: "capitalize" }}>{s}</div>
+                  <MealField value={meals.find((m) => m.date === k && m.slot === s)?.text || ""} onSave={(v) => saveMeal(k, s, v)} />
+                </div>
+              ))}
+            </div>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+function MealField({ value, onSave }) {
+  const [v, setV] = useState(value);
+  useEffect(() => setV(value), [value]);
+  return <input value={v} onChange={(e) => setV(e.target.value)} onBlur={() => v !== value && onSave(v)} placeholder="—" />;
+}
+
+/* ============================ GROCERY ============================ */
+const CATS = ["Produce", "Meat", "Dairy", "Pantry", "Frozen", "Household", "Other"];
+function GroceryView({ items, add, toggle, remove }) {
+  const [name, setName] = useState("");
+  const [cat, setCat] = useState("Produce");
+  return (
+    <>
+      <h2 className="hd" style={{ fontSize: 21, marginTop: 0 }}>Grocery list</h2>
+      <div className="card" style={{ padding: 14, display: "grid", gridTemplateColumns: "1fr 130px 90px", gap: 8, marginBottom: 18 }}>
+        <input placeholder="Add an item" value={name} onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && name.trim()) { add({ name, category: cat, checked: false }); setName(""); } }} />
+        <select value={cat} onChange={(e) => setCat(e.target.value)}>{CATS.map((c) => <option key={c}>{c}</option>)}</select>
+        <button style={btn} onClick={() => { if (name.trim()) { add({ name, category: cat, checked: false }); setName(""); } }}>Add</button>
+      </div>
+
+      {items.length === 0 && <Empty text="Nothing on the list yet. Add the first thing above." />}
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 12 }}>
+        {CATS.filter((c) => items.some((i) => i.category === c)).map((c) => (
+          <div key={c} className="card" style={{ padding: 14 }}>
+            <div className="hd" style={{ fontSize: 15, marginBottom: 8 }}>{c}</div>
+            {items.filter((i) => i.category === c).map((i) => (
+              <div key={i.id} style={{ display: "flex", alignItems: "center", gap: 9, padding: "5px 0" }}>
+                <input type="checkbox" checked={!!i.checked} onChange={() => toggle(i.id, !i.checked)} style={{ width: 16, height: 16, flexShrink: 0 }} />
+                <span style={{ flex: 1, fontSize: 14, textDecoration: i.checked ? "line-through" : "none", color: i.checked ? C.soft : C.ink }}>{i.name}</span>
+                <button className="lnk" onClick={() => remove(i.id)}>×</button>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+/* ============================ TASKS ============================ */
+const DOWS = [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]];
+const FREQS = ["Weekly", "Every 2 weeks", "Monthly", "Quarterly", "Seasonal"];
+function TasksView({ tasks, add, done, remove }) {
+  const [name, setName] = useState("");
+  const [freq, setFreq] = useState("Weekly");
+  const [day, setDay] = useState("mon");
+  return (
+    <>
+      <h2 className="hd" style={{ fontSize: 21, marginTop: 0 }}>House</h2>
+      <p style={{ fontSize: 13.5, color: C.soft, marginTop: 0 }}>Set it once. It repeats on that day from now on.</p>
+
+      <div className="card" style={{ padding: 14, display: "grid", gridTemplateColumns: "1fr 140px 110px 90px", gap: 8, marginBottom: 18 }}>
+        <input placeholder="Laundry, water plants, deep clean bathroom" value={name} onChange={(e) => setName(e.target.value)} />
+        <select value={freq} onChange={(e) => setFreq(e.target.value)}>{FREQS.map((f) => <option key={f}>{f}</option>)}</select>
+        <select value={day} onChange={(e) => setDay(e.target.value)}>{DOWS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+        <button style={btn} onClick={() => { if (name.trim()) { add({ name, frequency: freq, day_of_week: day, last_done: null }); setName(""); } }}>Add</button>
+      </div>
+
+      {tasks.length === 0 && <Empty text="No recurring tasks yet. Add laundry, plants, or a cleaning rotation above." />}
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 12 }}>
+        {DOWS.filter(([v]) => tasks.some((t) => t.day_of_week === v)).map(([v, l]) => (
+          <div key={v} className="card" style={{ padding: 14 }}>
+            <div className="hd" style={{ fontSize: 15, marginBottom: 8 }}>{l}</div>
+            {tasks.filter((t) => t.day_of_week === v).map((t) => (
+              <div key={t.id} style={{ padding: "7px 0", borderBottom: `1px solid ${C.line}` }}>
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 8 }}>
+                  <span style={{ fontSize: 14 }}>{t.name}</span>
+                  <button className="lnk" onClick={() => remove(t.id)}>×</button>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 4 }}>
+                  <span style={{ fontSize: 11.5, color: C.soft }}>
+                    {t.frequency}{t.last_done ? ` · last ${t.last_done}` : ""}
+                  </span>
+                  <button className="chip" style={{ background: C.butter, color: C.butterDeep }} onClick={() => done(t.id)}>Done</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+/* ============================ KIDS ============================ */
+function KidsView({ events, exceptions }) {
+  const today = new Date();
+  const upcoming = events.filter((e) => e.date >= iso(today)).sort((a, b) => a.date.localeCompare(b.date));
+  const upExc = exceptions.filter((e) => e.date >= iso(today)).sort((a, b) => a.date.localeCompare(b.date));
+  return (
+    <>
+      <h2 className="hd" style={{ fontSize: 21, marginTop: 0 }}>Kids</h2>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))", gap: 12 }}>
+        <div className="card" style={{ padding: 16, background: "#FDFBF7" }}>
+          <div className="hd" style={{ fontSize: 17 }}>Tre</div>
+          <p style={{ fontSize: 14, color: C.soft, lineHeight: 1.6 }}>
+            5 years old. School runs Monday to Friday, {SCHOOL_DEFAULT.start} to {SCHOOL_DEFAULT.end}, every week unless you say otherwise.
+            Mark half days and days off from the Week view.
+          </p>
+        </div>
+        <div className="card" style={{ padding: 16, background: "#FCFAFD" }}>
+          <div className="hd" style={{ fontSize: 17 }}>Deion</div>
+          <p style={{ fontSize: 14, color: C.soft, lineHeight: 1.6 }}>
+            {deionMonths(today)} months old today. Born June 18, 2025 — he turns another month older on the 18th, and it shows up on the week automatically.
+          </p>
+        </div>
+      </div>
+
+      <h3 className="hd" style={{ fontSize: 17, marginTop: 26 }}>Coming up</h3>
+      {upcoming.length === 0 && upExc.length === 0 && <Empty text="Nothing scheduled ahead. Add things from the Week view." />}
+      <div className="card" style={{ padding: 4 }}>
+        {upExc.map((e) => (
+          <Row key={"x" + e.id} date={e.date} text={e.type === "off" ? "No school" : `Half day — out at ${e.end_time || "12:00"}`} tone={C.butterDeep} />
+        ))}
+        {upcoming.map((e) => (
+          <Row key={e.id} date={e.date} text={`${e.time ? e.time + " · " : ""}${e.title} (${e.kid})`} tone={C.skyDeep} />
+        ))}
+      </div>
+    </>
+  );
+}
+const Row = ({ date, text, tone }) => (
+  <div style={{ display: "flex", gap: 12, padding: "9px 12px", borderBottom: `1px solid ${C.line}` }}>
+    <span style={{ fontSize: 13, color: C.soft, minWidth: 92 }}>
+      {new Date(date + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}
+    </span>
+    <span style={{ fontSize: 14, color: tone }}>{text}</span>
+  </div>
+);
+
+/* ============================ IDEAS ============================ */
+function IdeasView({ days }) {
+  const [who, setWho] = useState("Both");
+  const [seed, setSeed] = useState(0);
+  const list = ACTIVITIES[who];
+  const picks = [0, 1, 2].map((i) => list[(seed * 3 + i) % list.length]);
+  const homeDays = days.filter((d) => !onShift(d));
+
+  return (
+    <>
+      <h2 className="hd" style={{ fontSize: 21, marginTop: 0 }}>Ideas</h2>
+      <p style={{ fontSize: 13.5, color: C.soft, marginTop: 0 }}>
+        Something to do when you don't want to think of it yourself.
+      </p>
+
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "14px 0 18px" }}>
+        {[["Tre", "With Tre"], ["Deion", "With Deion"], ["Both", "Both kids"], ["Couple", "You and him"], ["You", "Just you"]].map(([k, l]) => (
+          <button key={k} style={pill(who === k)} onClick={() => { setWho(k); setSeed(0); }}>{l}</button>
+        ))}
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 12 }}>
+        {picks.map((p, i) => (
+          <div key={i} className="card" style={{ padding: 18, background: [C.paper, "#FCFAFD", "#F9FBF8"][i], fontSize: 15, lineHeight: 1.55 }}>{p}</div>
+        ))}
+      </div>
+
+      <button style={{ ...btn, marginTop: 16 }} onClick={() => setSeed((s) => s + 1)}>Show me three more</button>
+
+      {who === "Couple" && (
+        <p style={{ fontSize: 13.5, color: C.soft, marginTop: 18 }}>
+          He's home {homeDays.length === 0 ? "no days" : homeDays.map((d) => fmtDay(d).slice(0, 3)).join(", ")} this week.
+        </p>
+      )}
+    </>
+  );
+}
+
+/* ============================ INBOX ============================ */
+function InboxView({ items, add, toggle, remove }) {
+  const [text, setText] = useState("");
+  const open = items.filter((i) => !i.done);
+  const closed = items.filter((i) => i.done);
+  return (
+    <>
+      <h2 className="hd" style={{ fontSize: 21, marginTop: 0 }}>Inbox</h2>
+      <p style={{ fontSize: 13.5, color: C.soft, marginTop: 0 }}>
+        Anything without a date. Get it out of your head, sort it Saturday.
+      </p>
+
+      <div className="card" style={{ padding: 14, display: "grid", gridTemplateColumns: "1fr 90px", gap: 8, margin: "14px 0 20px" }}>
+        <input placeholder="Call the dentist, Tre needs shoes, out of laundry soap…" value={text} onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && text.trim()) { add(text); setText(""); } }} />
+        <button style={btn} onClick={() => { if (text.trim()) { add(text); setText(""); } }}>Capture</button>
+      </div>
+
+      {open.length === 0 && <Empty text="Empty. That's the goal." />}
+      <div className="card" style={{ padding: 4 }}>
+        {open.map((i) => (
+          <div key={i.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderBottom: `1px solid ${C.line}` }}>
+            <input type="checkbox" checked={false} onChange={() => toggle(i.id, true)} style={{ width: 16, height: 16, flexShrink: 0 }} />
+            <span style={{ flex: 1, fontSize: 14.5 }}>{i.text}</span>
+            <button className="lnk" onClick={() => remove(i.id)}>×</button>
+          </div>
+        ))}
+      </div>
+
+      {closed.length > 0 && (
+        <>
+          <h3 className="hd" style={{ fontSize: 15, marginTop: 24, color: C.soft }}>Handled</h3>
+          <div className="card" style={{ padding: 4 }}>
+            {closed.slice(0, 20).map((i) => (
+              <div key={i.id} style={{ display: "flex", alignItems: "center", gap: 10, padding: "8px 12px" }}>
+                <input type="checkbox" checked readOnly onClick={() => toggle(i.id, false)} style={{ width: 16, height: 16 }} />
+                <span style={{ flex: 1, fontSize: 14, color: C.soft, textDecoration: "line-through" }}>{i.text}</span>
+                <button className="lnk" onClick={() => remove(i.id)}>×</button>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+/* ============================ SATURDAY ============================ */
+const RESET_STEPS = [
+  ["Look at next week", "Open the Week view and move forward one week. See his shifts and Tre's school days first."],
+  ["Clear the inbox", "Anything with a date goes onto its day. Anything else stays or gets dropped."],
+  ["Mark school exceptions", "Half days, days off, early dismissals — set them now so they're not a surprise."],
+  ["Fill in meals", "Breakfast, lunch, dinner, snacks. Lean simple on his 7a–7p days."],
+  ["Build the grocery list", "Walk the kitchen first, then add what's missing."],
+  ["Check the house tasks", "Anything that got skipped last week? Move it or let it go."],
+  ["Pick one thing that's just yours", "Put it on a day. It counts as much as everything else here."],
+];
+function SaturdayView({ setTab }) {
+  const [checked, setChecked] = useState([]);
+  const toggle = (i) => setChecked((p) => (p.includes(i) ? p.filter((x) => x !== i) : [...p, i]));
+  return (
+    <>
+      <h2 className="hd" style={{ fontSize: 21, marginTop: 0 }}>Saturday reset</h2>
+      <p style={{ fontSize: 13.5, color: C.soft, marginTop: 0, maxWidth: 560, lineHeight: 1.6 }}>
+        Once a week, in order. Doing it by hand for now tells us exactly what to automate later.
+      </p>
+
+      <div style={{ marginTop: 20, display: "grid", gap: 10 }}>
+        {RESET_STEPS.map(([title, detail], i) => {
+          const on = checked.includes(i);
+          return (
+            <button key={i} onClick={() => toggle(i)} className="card"
+              style={{ padding: 16, textAlign: "left", display: "flex", gap: 14, alignItems: "flex-start", background: on ? "#F7FAF6" : C.card, borderColor: on ? C.sage : C.line }}>
+              <span style={{
+                width: 22, height: 22, borderRadius: 999, flexShrink: 0, marginTop: 1,
+                border: `1.5px solid ${on ? C.sageDeep : C.line}`, background: on ? C.sageDeep : "transparent",
+                color: "#fff", fontSize: 13, display: "flex", alignItems: "center", justifyContent: "center",
+              }}>{on ? "✓" : ""}</span>
+              <span>
+                <span className="hd" style={{ fontSize: 15.5, display: "block", color: on ? C.soft : C.ink }}>{title}</span>
+                <span style={{ fontSize: 13.5, color: C.soft, lineHeight: 1.55 }}>{detail}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {checked.length === RESET_STEPS.length && (
+        <div className="card" style={{ padding: 18, marginTop: 16, background: "#F7FAF6", borderColor: C.sage }}>
+          <span className="hd" style={{ fontSize: 16 }}>Next week is handled.</span>
+        </div>
+      )}
+
+      <div style={{ marginTop: 26, display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <button style={navBtn} onClick={() => setTab("week")}>Go to the week</button>
+        <button style={navBtn} onClick={() => setTab("meals")}>Go to meals</button>
+        <button style={navBtn} onClick={() => setTab("grocery")}>Go to grocery</button>
+      </div>
+    </>
+  );
+}
+
+const Empty = ({ text }) => (
+  <div style={{ padding: "26px 4px", fontSize: 14, color: C.soft }}>{text}</div>
+);
+
+const root = ReactDOM.createRoot(document.getElementById("root"));
+root.render(<HouseManager />);
+</script>
+</body>
+</html>

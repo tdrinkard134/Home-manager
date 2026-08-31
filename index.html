@@ -102,6 +102,33 @@ const deionMonths = (d) => {
   return m;
 };
 const SCHOOL_DEFAULT = { start: "8:18", end: "2:55" };
+const HALF_DEFAULT = "12:30";
+
+/* ---------- who's who ---------- */
+const PERSON = {
+  Tre:     { bg: C.sky,    fg: C.skyDeep },
+  Deion:   { bg: C.lilac,  fg: C.lilacDeep },
+  Husband: { bg: C.blush,  fg: C.blushDeep },
+  Me:      { bg: C.sage,   fg: C.sageDeep },
+  Family:  { bg: C.butter, fg: C.butterDeep },
+};
+const PEOPLE = ["Tre", "Deion", "Husband", "Me", "Family"];
+const pc = (who) => PERSON[who] || { bg: "#EFEAE2", fg: C.soft };
+
+/* ---------- shift, with overrides ---------- */
+const shiftFor = (d, overrides) => {
+  const o = (overrides || []).find((v) => v.date === iso(d));
+  if (o) return { ...o, pattern: false };
+  return onShift(d)
+    ? { type: "working", start_time: "7a", end_time: "7p", pattern: true }
+    : { type: "off", pattern: true };
+};
+const shiftChip = (s) => {
+  if (s.type === "vacation") return { label: "Vacation", bg: C.butter, fg: C.butterDeep };
+  if (s.type === "off") return { label: "Home", bg: C.sage, fg: C.sageDeep };
+  const hrs = `${s.start_time || "7a"}–${s.end_time || "7p"}`;
+  return { label: `Solo · ${hrs}`, bg: C.blush, fg: C.blushDeep };
+};
 
 /* ---------- activities ---------- */
 const ACTIVITIES = {
@@ -182,11 +209,13 @@ function HouseManager() {
   const [exceptions, setExceptions] = useState([]);
   const [notes, setNotes] = useState([]);
   const [capture, setCapture] = useState([]);
+  const [overrides, setOverrides] = useState([]);
+  const [ideas, setIdeas] = useState([]);
 
   const loadAll = useCallback(async () => {
     setStatus("loading");
     try {
-      const [m, g, t, e, x, n, c] = await Promise.all([
+      const [m, g, t, e, x, n, c, o, ideaRows] = await Promise.all([
         api("meals?select=*"),
         api("grocery_items?select=*"),
         api("house_tasks?select=*"),
@@ -194,9 +223,12 @@ function HouseManager() {
         api("schedule_exceptions?select=*"),
         api("day_notes?select=*"),
         api("capture_items?select=*&order=created_at.desc"),
+        api("shift_overrides?select=*"),
+        api("saved_ideas?select=*"),
       ]);
       setMeals(m || []); setGrocery(g || []); setTasks(t || []);
       setEvents(e || []); setExceptions(x || []); setNotes(n || []); setCapture(c || []);
+      setOverrides(o || []); setIdeas(ideaRows || []);
       setStatus("ready");
     } catch (ex) {
       setErr(String(ex.message || ex));
@@ -254,7 +286,7 @@ function HouseManager() {
 
   const exportAll = () => {
     const blob = new Blob(
-      [JSON.stringify({ exported: new Date().toISOString(), meals, grocery, tasks, events, exceptions, notes, capture }, null, 2)],
+      [JSON.stringify({ exported: new Date().toISOString(), meals, grocery, tasks, events, exceptions, notes, capture, overrides, ideas }, null, 2)],
       { type: "application/json" }
     );
     const a = document.createElement("a");
@@ -269,6 +301,7 @@ function HouseManager() {
     ["grocery", "Grocery"],
     ["tasks", "House"],
     ["kids", "Kids"],
+    ["ahead", "Ahead"],
     ["ideas", "Ideas"],
     ["inbox", "Inbox"],
     ["saturday", "Reset"],
@@ -335,7 +368,18 @@ function HouseManager() {
           <WeekView
             days={days} anchorDate={anchorDate} setAnchorDate={setAnchorDate}
             meals={meals} tasks={tasks} events={events} exceptions={exceptions} notes={notes}
-            saveNote={saveNote}
+            overrides={overrides} saveNote={saveNote}
+            setOverride={async (dates, patch) => {
+              for (const dk of dates) {
+                const f = overrides.find((v) => v.date === dk);
+                if (f) await patchRow("shift_overrides", f.id, patch, setOverrides);
+                else await addRow("shift_overrides", { date: dk, ...patch }, setOverrides);
+              }
+            }}
+            clearOverride={async (dk) => {
+              const f = overrides.find((v) => v.date === dk);
+              if (f) await delRow("shift_overrides", f.id, setOverrides);
+            }}
             addEvent={(o) => addRow("kid_events", o, setEvents)}
             delEvent={(id) => delRow("kid_events", id, setEvents)}
             setException={async (date, type, end_time) => {
@@ -351,7 +395,7 @@ function HouseManager() {
         )}
 
         {tab === "meals" && (
-          <MealsView days={days} anchorDate={anchorDate} setAnchorDate={setAnchorDate} meals={meals} saveMeal={saveMeal} />
+          <MealsView days={days} anchorDate={anchorDate} setAnchorDate={setAnchorDate} meals={meals} saveMeal={saveMeal} overrides={overrides} />
         )}
 
         {tab === "grocery" && (
@@ -372,8 +416,23 @@ function HouseManager() {
           />
         )}
 
-        {tab === "kids" && <KidsView events={events} exceptions={exceptions} />}
-        {tab === "ideas" && <IdeasView days={days} />}
+        {tab === "kids" && <KidsView />}
+
+        {tab === "ahead" && (
+          <div>
+            <h2 className="hd" style={{ fontSize: 21, marginTop: 0 }}>Ahead</h2>
+            <p style={{ fontSize: 13.5, color: C.soft, marginTop: 0 }}>Everything scheduled, all people, soonest first.</p>
+            <ComingUp events={events} exceptions={exceptions} overrides={overrides} limit={200} />
+          </div>
+        )}
+
+        {tab === "ideas" && (
+          <IdeasView
+            days={days} overrides={overrides} ideas={ideas}
+            addIdea={(o) => addRow("saved_ideas", o, setIdeas)}
+            removeIdea={(id) => delRow("saved_ideas", id, setIdeas)}
+          />
+        )}
 
         {tab === "inbox" && (
           <InboxView
@@ -396,7 +455,7 @@ function HouseManager() {
 const btn = { padding: "8px 14px", borderRadius: 9, fontSize: 13.5, fontWeight: 600, background: C.sage, color: C.sageDeep };
 
 /* ============================ WEEK ============================ */
-function WeekView({ days, anchorDate, setAnchorDate, meals, tasks, events, exceptions, notes, saveNote, addEvent, delEvent, setException, clearException }) {
+function WeekView({ days, anchorDate, setAnchorDate, meals, tasks, events, exceptions, notes, overrides, saveNote, addEvent, delEvent, setException, clearException, setOverride, clearOverride }) {
   const [open, setOpen] = useState(null);
   const today = iso(new Date());
   const dow = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -417,7 +476,8 @@ function WeekView({ days, anchorDate, setAnchorDate, meals, tasks, events, excep
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(155px, 1fr))", gap: 12 }}>
         {days.map((d) => {
           const k = iso(d);
-          const working = onShift(d);
+          const sh = shiftFor(d, overrides);
+          const sc = shiftChip(sh);
           const exc = exceptions.find((e) => e.date === k);
           const weekday = d.getDay() >= 1 && d.getDay() <= 5;
           const dayMeals = meals.filter((m) => m.date === k && m.text);
@@ -434,15 +494,14 @@ function WeekView({ days, anchorDate, setAnchorDate, meals, tasks, events, excep
               </div>
 
               <div style={{ marginTop: 8 }}>
-                <span className="chip" style={{ background: working ? C.blush : C.sage, color: working ? C.blushDeep : C.sageDeep }}>
-                  {working ? "Solo · 7a–7p" : "Home"}
-                </span>
+                <span className="chip" style={{ background: sc.bg, color: sc.fg }}>{sc.label}</span>
+                {!sh.pattern && <span style={{ fontSize: 10.5, color: C.soft, marginLeft: 5 }}>changed</span>}
               </div>
 
               {weekday && (
                 <div style={{ marginTop: 7, fontSize: 12, color: C.soft }}>
                   {exc?.type === "off" ? "No school"
-                    : exc?.type === "half" ? `School 8:18–${exc.end_time || "12:00"}`
+                    : exc?.type === "half" ? `School 8:18–${exc.end_time || HALF_DEFAULT}`
                     : `School ${SCHOOL_DEFAULT.start}–${SCHOOL_DEFAULT.end}`}
                 </div>
               )}
@@ -464,8 +523,9 @@ function WeekView({ days, anchorDate, setAnchorDate, meals, tasks, events, excep
               )}
 
               {dayEvents.map((e) => (
-                <div key={e.id} style={{ fontSize: 12.5, marginTop: 6, color: C.skyDeep }}>
-                  {e.time ? `${e.time} · ` : ""}{e.title}
+                <div key={e.id} style={{ fontSize: 12.5, marginTop: 6, display: "flex", gap: 6, alignItems: "baseline" }}>
+                  <span style={{ width: 7, height: 7, borderRadius: 999, background: pc(e.kid).bg, flexShrink: 0 }} />
+                  <span style={{ color: pc(e.kid).fg }}>{e.time ? `${e.time} · ` : ""}{e.title}</span>
                 </div>
               ))}
 
@@ -481,14 +541,21 @@ function WeekView({ days, anchorDate, setAnchorDate, meals, tasks, events, excep
         })}
       </div>
 
+      <div style={{ marginTop: 30 }}>
+        <h3 className="hd" style={{ fontSize: 17, marginBottom: 10 }}>Coming up</h3>
+        <ComingUp events={events} exceptions={exceptions} overrides={overrides} limit={6} />
+      </div>
+
       {open && (
         <DayEditor
           dateKey={open} onClose={() => setOpen(null)}
           note={notes.find((n) => n.date === open)?.note || ""}
           events={events.filter((e) => e.date === open)}
           exception={exceptions.find((e) => e.date === open)}
+          shift={shiftFor(new Date(open + "T12:00:00"), overrides)}
           saveNote={saveNote} addEvent={addEvent} delEvent={delEvent}
           setException={setException} clearException={clearException}
+          setOverride={setOverride} clearOverride={clearOverride}
         />
       )}
     </>
@@ -498,18 +565,51 @@ function WeekView({ days, anchorDate, setAnchorDate, meals, tasks, events, excep
 const navBtn = { padding: "6px 12px", borderRadius: 8, fontSize: 13, background: "#fff", border: `1px solid ${C.line}`, color: C.ink };
 const listStyle = { listStyle: "none", padding: 0, margin: "8px 0 0" };
 
-function DayEditor({ dateKey, onClose, note, events, exception, saveNote, addEvent, delEvent, setException, clearException }) {
+function DayEditor({ dateKey, onClose, note, events, exception, shift, saveNote, addEvent, delEvent, setException, clearException, setOverride, clearOverride }) {
   const d = new Date(dateKey + "T12:00:00");
   const [n, setN] = useState(note);
   const [title, setTitle] = useState("");
   const [time, setTime] = useState("");
   const [who, setWho] = useState("Tre");
-  const [halfEnd, setHalfEnd] = useState(exception?.end_time || "12:00");
+  const [halfEnd, setHalfEnd] = useState(exception?.end_time || HALF_DEFAULT);
+  const [thru, setThru] = useState("");
+  const [cs, setCs] = useState(shift?.start_time || "7a");
+  const [ce, setCe] = useState(shift?.end_time || "7p");
+
+  const rangeDates = () => {
+    if (!thru) return [dateKey];
+    const out = []; let cur = new Date(dateKey + "T12:00:00");
+    const end = new Date(thru + "T12:00:00");
+    if (end < cur) return [dateKey];
+    while (iso(cur) <= iso(end)) { out.push(iso(cur)); cur = addDays(cur, 1); }
+    return out.slice(0, 90);
+  };
+  const applyShift = (patch) => { setOverride(rangeDates(), patch); setThru(""); };
 
   return (
     <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(74,68,62,.34)", display: "flex", alignItems: "center", justifyContent: "center", padding: 16, zIndex: 50 }}>
       <div onClick={(e) => e.stopPropagation()} className="card" style={{ padding: 20, width: "100%", maxWidth: 430, maxHeight: "88vh", overflowY: "auto" }}>
         <h3 className="hd" style={{ margin: 0, fontSize: 19 }}>{fmtDay(d)}, {fmtShort(d)}</h3>
+
+        <Section label="His schedule">
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <button style={pill(shift?.pattern)} onClick={() => clearOverride(dateKey)}>Usual</button>
+            <button style={pill(!shift?.pattern && shift?.type === "working")} onClick={() => applyShift({ type: "working", start_time: "7a", end_time: "7p" })}>Working</button>
+            <button style={pill(!shift?.pattern && shift?.type === "off")} onClick={() => applyShift({ type: "off", start_time: null, end_time: null })}>Off</button>
+            <button style={pill(shift?.type === "vacation")} onClick={() => applyShift({ type: "vacation", start_time: null, end_time: null })}>Vacation</button>
+          </div>
+
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 84px", gap: 6, marginTop: 8 }}>
+            <input value={cs} onChange={(e) => setCs(e.target.value)} placeholder="Start" />
+            <input value={ce} onChange={(e) => setCe(e.target.value)} placeholder="End" />
+            <button style={{ ...btn, background: C.sky, color: C.skyDeep }} onClick={() => applyShift({ type: "working", start_time: cs, end_time: ce })}>Set hours</button>
+          </div>
+
+          <div style={{ marginTop: 10 }}>
+            <div style={{ fontSize: 12.5, color: C.soft, marginBottom: 5 }}>Apply through a later date, for a stretch off</div>
+            <input type="date" value={thru} onChange={(e) => setThru(e.target.value)} />
+          </div>
+        </Section>
 
         <Section label="School">
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
@@ -520,7 +620,7 @@ function DayEditor({ dateKey, onClose, note, events, exception, saveNote, addEve
           {exception?.type === "half" && (
             <div style={{ marginTop: 8, display: "flex", gap: 8, alignItems: "center" }}>
               <span style={{ fontSize: 13, color: C.soft, whiteSpace: "nowrap" }}>Ends at</span>
-              <input value={halfEnd} onChange={(e) => setHalfEnd(e.target.value)} onBlur={() => setException(dateKey, "half", halfEnd)} placeholder="12:00" />
+              <input value={halfEnd} onChange={(e) => setHalfEnd(e.target.value)} onBlur={() => setException(dateKey, "half", halfEnd)} placeholder={HALF_DEFAULT} />
             </div>
           )}
         </Section>
@@ -528,7 +628,10 @@ function DayEditor({ dateKey, onClose, note, events, exception, saveNote, addEve
         <Section label="On this day">
           {events.map((e) => (
             <div key={e.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 0", borderBottom: `1px solid ${C.line}` }}>
-              <span style={{ fontSize: 13.5 }}>{e.time ? `${e.time} · ` : ""}{e.title} <span style={{ color: C.soft }}>({e.kid})</span></span>
+              <span style={{ fontSize: 13.5, display: "flex", gap: 7, alignItems: "center" }}>
+                <span className="chip" style={{ background: pc(e.kid).bg, color: pc(e.kid).fg }}>{e.kid}</span>
+                {e.time ? `${e.time} · ` : ""}{e.title}
+              </span>
               <button className="lnk" onClick={() => delEvent(e.id)}>Remove</button>
             </div>
           ))}
@@ -537,8 +640,8 @@ function DayEditor({ dateKey, onClose, note, events, exception, saveNote, addEve
             <input placeholder="Time" value={time} onChange={(e) => setTime(e.target.value)} />
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 84px", gap: 6, marginTop: 6 }}>
-            <select value={who} onChange={(e) => setWho(e.target.value)}>
-              <option>Tre</option><option>Deion</option><option>Family</option><option>Me</option><option>Husband</option>
+            <select value={who} onChange={(e) => setWho(e.target.value)} style={{ background: pc(who).bg, color: pc(who).fg, fontWeight: 600, border: "none" }}>
+              {PEOPLE.map((p) => <option key={p} value={p}>{p}</option>)}
             </select>
             <button
               style={btn}
@@ -571,7 +674,7 @@ const pill = (active) => ({
 
 /* ============================ MEALS ============================ */
 const SLOTS = ["breakfast", "lunch", "dinner", "snacks"];
-function MealsView({ days, anchorDate, setAnchorDate, meals, saveMeal }) {
+function MealsView({ days, anchorDate, setAnchorDate, meals, saveMeal, overrides }) {
   return (
     <>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6, flexWrap: "wrap", gap: 10 }}>
@@ -589,13 +692,12 @@ function MealsView({ days, anchorDate, setAnchorDate, meals, saveMeal }) {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12 }}>
         {days.map((d) => {
           const k = iso(d);
+          const sc = shiftChip(shiftFor(d, overrides));
           return (
             <div key={k} className="card" style={{ padding: 13 }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", marginBottom: 4 }}>
                 <span className="hd" style={{ fontSize: 15 }}>{fmtDay(d).slice(0, 3)}</span>
-                <span className="chip" style={{ background: onShift(d) ? C.blush : C.sage, color: onShift(d) ? C.blushDeep : C.sageDeep }}>
-                  {onShift(d) ? "Solo" : "Home"}
-                </span>
+                <span className="chip" style={{ background: sc.bg, color: sc.fg }}>{sc.label}</span>
               </div>
               {SLOTS.map((s) => (
                 <div key={s} style={{ marginTop: 9 }}>
@@ -698,22 +800,20 @@ function TasksView({ tasks, add, done, remove }) {
 }
 
 /* ============================ KIDS ============================ */
-function KidsView({ events, exceptions }) {
+function KidsView() {
   const today = new Date();
-  const upcoming = events.filter((e) => e.date >= iso(today)).sort((a, b) => a.date.localeCompare(b.date));
-  const upExc = exceptions.filter((e) => e.date >= iso(today)).sort((a, b) => a.date.localeCompare(b.date));
   return (
     <>
       <h2 className="hd" style={{ fontSize: 21, marginTop: 0 }}>Kids</h2>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))", gap: 12 }}>
-        <div className="card" style={{ padding: 16, background: "#FDFBF7" }}>
+        <div className="card" style={{ padding: 16, borderLeft: `4px solid ${C.sky}` }}>
           <div className="hd" style={{ fontSize: 17 }}>Tre</div>
           <p style={{ fontSize: 14, color: C.soft, lineHeight: 1.6 }}>
             5 years old. School runs Monday to Friday, {SCHOOL_DEFAULT.start} to {SCHOOL_DEFAULT.end}, every week unless you say otherwise.
-            Mark half days and days off from the Week view.
+            Half days end at {HALF_DEFAULT}. Mark exceptions from the Week view.
           </p>
         </div>
-        <div className="card" style={{ padding: 16, background: "#FCFAFD" }}>
+        <div className="card" style={{ padding: 16, borderLeft: `4px solid ${C.lilac}` }}>
           <div className="hd" style={{ fontSize: 17 }}>Deion</div>
           <p style={{ fontSize: 14, color: C.soft, lineHeight: 1.6 }}>
             {deionMonths(today)} months old today. Born June 18, 2025 — he turns another month older on the 18th, and it shows up on the week automatically.
@@ -721,52 +821,119 @@ function KidsView({ events, exceptions }) {
         </div>
       </div>
 
-      <h3 className="hd" style={{ fontSize: 17, marginTop: 26 }}>Coming up</h3>
-      {upcoming.length === 0 && upExc.length === 0 && <Empty text="Nothing scheduled ahead. Add things from the Week view." />}
-      <div className="card" style={{ padding: 4 }}>
-        {upExc.map((e) => (
-          <Row key={"x" + e.id} date={e.date} text={e.type === "off" ? "No school" : `Half day — out at ${e.end_time || "12:00"}`} tone={C.butterDeep} />
-        ))}
-        {upcoming.map((e) => (
-          <Row key={e.id} date={e.date} text={`${e.time ? e.time + " · " : ""}${e.title} (${e.kid})`} tone={C.skyDeep} />
+      <h3 className="hd" style={{ fontSize: 17, marginTop: 26 }}>Who's what color</h3>
+      <div className="card" style={{ padding: 14, display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {PEOPLE.map((p) => (
+          <span key={p} className="chip" style={{ background: pc(p).bg, color: pc(p).fg, padding: "5px 13px", fontSize: 13 }}>{p}</span>
         ))}
       </div>
+      <p style={{ fontSize: 13, color: C.soft, marginTop: 10 }}>
+        These colors follow each person everywhere — the week, what's coming up, everything.
+      </p>
     </>
   );
 }
-const Row = ({ date, text, tone }) => (
-  <div style={{ display: "flex", gap: 12, padding: "9px 12px", borderBottom: `1px solid ${C.line}` }}>
-    <span style={{ fontSize: 13, color: C.soft, minWidth: 92 }}>
-      {new Date(date + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}
-    </span>
-    <span style={{ fontSize: 14, color: tone }}>{text}</span>
-  </div>
-);
+
+/* ---------- coming up, used on the week and on its own tab ---------- */
+function ComingUp({ events, exceptions, overrides, limit }) {
+  const from = iso(new Date());
+  const rows = [];
+  (events || []).filter((e) => e.date >= from).forEach((e) =>
+    rows.push({ date: e.date, who: e.kid, text: `${e.time ? e.time + " · " : ""}${e.title}` })
+  );
+  (exceptions || []).filter((e) => e.date >= from).forEach((e) =>
+    rows.push({ date: e.date, who: "Tre", text: e.type === "off" ? "No school" : `Half day — out at ${e.end_time || HALF_DEFAULT}` })
+  );
+  (overrides || []).filter((o) => o.date >= from).forEach((o) =>
+    rows.push({
+      date: o.date, who: "Husband",
+      text: o.type === "vacation" ? "Vacation"
+        : o.type === "off" ? "Off — not his usual"
+        : `Working ${o.start_time || "7a"}–${o.end_time || "7p"}`,
+    })
+  );
+  rows.sort((a, b) => a.date.localeCompare(b.date));
+  const shown = rows.slice(0, limit || 6);
+
+  if (shown.length === 0) return <Empty text="Nothing scheduled ahead. Add things from the Week view." />;
+
+  return (
+    <div className="card" style={{ padding: 4 }}>
+      {shown.map((r, i) => (
+        <div key={i} style={{ display: "flex", gap: 11, alignItems: "center", padding: "9px 12px", borderBottom: i === shown.length - 1 ? "none" : `1px solid ${C.line}` }}>
+          <span style={{ fontSize: 12.5, color: C.soft, minWidth: 88 }}>
+            {new Date(r.date + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })}
+          </span>
+          <span className="chip" style={{ background: pc(r.who).bg, color: pc(r.who).fg, minWidth: 58, textAlign: "center" }}>{r.who}</span>
+          <span style={{ fontSize: 14 }}>{r.text}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 /* ============================ IDEAS ============================ */
-function IdeasView({ days }) {
+function IdeasView({ days, overrides, ideas, addIdea, removeIdea }) {
   const [who, setWho] = useState("Both");
   const [seed, setSeed] = useState(0);
+  const [draft, setDraft] = useState("");
+
   const list = ACTIVITIES[who];
   const picks = [0, 1, 2].map((i) => list[(seed * 3 + i) % list.length]);
-  const homeDays = days.filter((d) => !onShift(d));
+  const mine = (ideas || []).filter((i) => i.category === who);
+  const homeDays = days.filter((d) => shiftFor(d, overrides).type !== "working");
+
+  const GROUPS = [["Tre", "With Tre"], ["Deion", "With Deion"], ["Both", "Both kids"], ["Couple", "You and him"], ["You", "Just you"]];
 
   return (
     <>
       <h2 className="hd" style={{ fontSize: 21, marginTop: 0 }}>Ideas</h2>
-      <p style={{ fontSize: 13.5, color: C.soft, marginTop: 0 }}>
-        Something to do when you don't want to think of it yourself.
-      </p>
 
-      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "14px 0 18px" }}>
-        {[["Tre", "With Tre"], ["Deion", "With Deion"], ["Both", "Both kids"], ["Couple", "You and him"], ["You", "Just you"]].map(([k, l]) => (
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "14px 0 20px" }}>
+        {GROUPS.map(([k, l]) => (
           <button key={k} style={pill(who === k)} onClick={() => { setWho(k); setSeed(0); }}>{l}</button>
         ))}
       </div>
 
+      {/* your own running list */}
+      <div className="card" style={{ padding: 16, borderLeft: `4px solid ${C.sage}` }}>
+        <div className="hd" style={{ fontSize: 16 }}>Your list</div>
+        <p style={{ fontSize: 13, color: C.soft, margin: "5px 0 12px" }}>
+          Things you want to do with {GROUPS.find(([k]) => k === who)[1].toLowerCase()}. Add them as they occur to you, pull from them when you plan.
+        </p>
+
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 78px", gap: 7 }}>
+          <input placeholder="Add your own idea" value={draft} onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && draft.trim()) { addIdea({ category: who, text: draft }); setDraft(""); } }} />
+          <button style={btn} onClick={() => { if (draft.trim()) { addIdea({ category: who, text: draft }); setDraft(""); } }}>Save</button>
+        </div>
+
+        {mine.length === 0 ? (
+          <div style={{ fontSize: 13.5, color: C.soft, padding: "14px 0 2px" }}>Nothing saved here yet.</div>
+        ) : (
+          <div style={{ marginTop: 12 }}>
+            {mine.map((i) => (
+              <div key={i.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, padding: "8px 0", borderTop: `1px solid ${C.line}` }}>
+                <span style={{ fontSize: 14.5, lineHeight: 1.5 }}>{i.text}</span>
+                <button className="lnk" onClick={() => removeIdea(i.id)}>×</button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* suggestions */}
+      <h3 className="hd" style={{ fontSize: 16, margin: "28px 0 4px" }}>If you're drawing a blank</h3>
+      <p style={{ fontSize: 13, color: C.soft, marginTop: 0, marginBottom: 14 }}>Three at a time, from me.</p>
+
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 12 }}>
         {picks.map((p, i) => (
-          <div key={i} className="card" style={{ padding: 18, background: [C.paper, "#FCFAFD", "#F9FBF8"][i], fontSize: 15, lineHeight: 1.55 }}>{p}</div>
+          <div key={i} className="card" style={{ padding: 18, background: [C.paper, "#FCFAFD", "#F9FBF8"][i], fontSize: 15, lineHeight: 1.55, display: "flex", flexDirection: "column", gap: 12 }}>
+            <span>{p}</span>
+            <button className="lnk" style={{ textAlign: "left", fontSize: 12.5 }} onClick={() => addIdea({ category: who, text: p })}>
+              Save to your list
+            </button>
+          </div>
         ))}
       </div>
 
